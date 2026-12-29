@@ -528,7 +528,7 @@ function syKeep(j,c){const n={...c,token:j.access_token,refresh:j.refresh_token,
 async function syToken(){const go=async()=>{let c=syCfg();if(!c?.refresh)throw new Error('Reconnectez-vous dans Paramètres');
  if(Date.now()<c.exp)return c.token;
  try{return syKeep(await syFetch('/auth/v1/token?grant_type=refresh_token',{refresh_token:c.refresh}),c).token}
- catch(e){if(e.status==400||e.status==401)throw new Error('Session expirée : reconnectez-vous dans Paramètres');throw e}};
+ catch(e){if(e.status==400||e.status==401)return syKeep(await syFetch('/auth/v1/token?grant_type=password',{email:SY_EMAIL,password:SY_PASS}),c).token;throw e}};
  return navigator.locks?navigator.locks.request(SY_K+'_token',go):go()}
 async function syRpc(fn,body){return syFetch('/rest/v1/rpc/'+fn,body,await syToken())}
 async function sySend(){const S=db._s,p=S.pend,res=await syRpc('skp_push',{lot:p.lot,ops:p.ops});
@@ -569,8 +569,21 @@ try{const rows=await syRpc('skp_pull',{cur:0}),biz=BK_COLS.filter(c=>c!='users')
   modal('<p style="white-space:normal">Des données existent déjà en ligne. Les utiliser sur cet appareil ? Elles <b>remplaceront</b> les données locales (une sauvegarde sera téléchargée).</p><div class="ac"><button class="b2" onclick="_syNo()">Non</button><button class="b" onclick="_syYes()">Oui</button></div>')}
 }catch(e){syState=e.name=='TypeError'?'net':'err';syMsg=syErr(e)}
 finally{syBusy=false;syShow()}}
+/* Identifiants fixes de synchronisation : à modifier ici si le mot de passe change */
+const SY_EMAIL='lebou2027@gmail.com',SY_PASS='lebou2027@';
+let syNext=0;
+async function syLogin(){
+ if(syBusy||Date.now()<syNext||localStorage.getItem(SY_K+'_off'))return;
+ syBusy=true;syNext=Date.now()+60000;
+ try{const j=await syFetch('/auth/v1/token?grant_type=password',{email:SY_EMAIL,password:SY_PASS});
+  const dev=localStorage.getItem(SY_K+'_dev')||Math.random().toString(36).slice(2,6).toUpperCase();
+  localStorage.setItem(SY_K+'_dev',dev);syKeep(j,{email:SY_EMAIL,dev});syState='wait';syMsg='';setTimeout(syTick,100)}
+ catch(e){syState=e.name=='TypeError'||e.name=='AbortError'?'net':'err';syMsg=syErr(e)}
+ finally{syBusy=false;syShow()}
+}
 async function syOn(){const m=t=>{const e=$('#syinfo');if(e)e.textContent=t};
 const email=($('#syem')?.value||'').trim(),password=$('#sypw')?.value||'';
+localStorage.removeItem(SY_K+'_off');
 if(!email||!password)return m('Saisissez l’e-mail et le mot de passe.');
 if(syBusy)return m('Connexion en cours, patientez…');
 m('Connexion…');
@@ -580,7 +593,7 @@ try{const j=await syFetch('/auth/v1/token?grant_type=password',{email,password})
  localStorage.setItem(SY_K+'_dev',syCfg().dev);syState='wait';syMsg='';
  if(db._s)await syRun();else await syAuto();draw();syShow()
 }catch(e){m(e.name=='TypeError'||e.name=='AbortError'?'Impossible de joindre Supabase. Vérifiez la connexion internet.':e.message)}}
-function syOff(){const n=db._s?syDiff().length:0;ask((n?'ATTENTION : '+n+' modification(s) pas encore envoyée(s). ':'')+'Déconnecter cet appareil ? Les données restent sur l’appareil et en ligne.',()=>{delete db._s;sySave();localStorage.removeItem(SY_K);syState='off';draw();syShow()})}
+function syOff(){const n=db._s?syDiff().length:0;ask((n?'ATTENTION : '+n+' modification(s) pas encore envoyée(s). ':'')+'Déconnecter cet appareil ? Les données restent sur l’appareil et en ligne.',()=>{delete db._s;sySave();localStorage.removeItem(SY_K);localStorage.setItem(SY_K+'_off','1');syState='off';draw();syShow()})}
 function syErr(e){return e.name=='DataCloneError'?'Synchro indisponible dans cet aperçu':e.message}
 function syShow(){let e=$('#syb');if(!e){e=document.createElement('div');e.id='syb';e.className='noprint';e.style.cssText='position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:99;max-width:calc(100% - 20px);white-space:normal;padding:4px 10px;border-radius:20px;background:#fff;border:1px solid #8a9bb5;font-size:12px';document.body.appendChild(e)}
 const v=db._s||syState=='err'||syState=='net';e.style.display=v?'':'none';if(!v)return;const n=syState=='ok'||!db._s?0:syDiff().length;
@@ -588,9 +601,9 @@ e.textContent=syState=='err'?'🔴 '+syMsg:syState=='net'?'🟠 Hors ligne'+(n?'
 const t=$('#syst');if(t)t.textContent=e.textContent+(syState=='ok'&&syAt?' à '+syAt:'')}
 function syCard(){if(!can('params','m'))return'';const c=syCfg(),on=c?.refresh;
 return`<div class="card" style="margin-top:16px;white-space:normal"><h3 style="margin:0 0 6px;color:var(--navy)">☁️ Synchronisation Supabase</h3>${on?`<p>Compte <b>${esc(c.email)}</b> · appareil <b>${esc(c.dev)}</b></p><p id="syst" style="font-size:20px">${syState=='ok'?'🟢 Synchronisé'+(syAt?' à '+syAt:''):syState=='err'?'🔴 '+esc(syMsg):syState=='net'?'🟠 Hors ligne':'🟡 Synchronisation…'}</p>${(db._s?.log||[]).map(x=>`<p class="lo">${esc(x)}</p>`).join('')}<p><button class="b" onclick="syNow()">Synchroniser maintenant</button> <button class="b2" onclick="syOff()">Déconnecter</button></p>`:''}
-${!on||syState=='err'?`<label style="display:block;margin-bottom:8px">E-mail<input id="syem" type="email" autocomplete="username" value="${esc(c?.email||'')}"></label><label style="display:block;margin-bottom:8px">Mot de passe<input id="sypw" type="password" autocomplete="current-password"></label><p><button class="b" onclick="syOn()">Se connecter</button></p><p id="syinfo"></p>`:''}</div>`}
+${!on||syState=='err'?`<label style="display:block;margin-bottom:8px">E-mail<input id="syem" type="email" autocomplete="username" value="${esc(c?.email||SY_EMAIL)}"></label><label style="display:block;margin-bottom:8px">Mot de passe<input id="sypw" type="password" value="${SY_PASS}" autocomplete="current-password"></label><p><button class="b" onclick="syOn()">Se connecter</button></p><p id="syinfo"></p>`:''}</div>`}
 const syParams=params;params=function(){return syParams()+syCard()};
-const syTick=()=>{if(!syCfg()?.refresh)return;if(!db._s)return syAuto();if(navigator.locks)navigator.locks.request(K+'_sync',{ifAvailable:true},l=>l&&syRun());else syRun()};
+const syTick=()=>{if(!syCfg()?.refresh)return syLogin();if(!db._s)return syAuto();if(navigator.locks)navigator.locks.request(K+'_sync',{ifAvailable:true},l=>l&&syRun());else syRun()};
 addEventListener('storage',e=>{if(e.key==K&&e.newValue&&!syBusy&&!syBlocked()){db=JSON.parse(e.newValue);syRefresh()}});
 addEventListener('online',syTick);document.addEventListener('visibilitychange',syTick);
 document.addEventListener('click',()=>{clearTimeout(window._syt);window._syt=setTimeout(syTick,1200)});
